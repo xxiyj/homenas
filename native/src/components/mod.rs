@@ -5,7 +5,7 @@ mod install;
 
 pub use ai::{Worker, analyze, server as ai_server};
 pub use frpc::{FrpcConnectionTest, frpc, supervise};
-pub use install::install;
+pub use install::{install, photo_ai_model_version};
 
 use crate::store::{App, Store};
 use serde_json::{Value, json};
@@ -17,6 +17,7 @@ fn directory(s: &Store) -> PathBuf {
 pub fn ai_ready(s: &Store) -> bool {
     let p = directory(s);
     p.join("runtime/onnxruntime.dll").is_file()
+        && p.join("runtime/onnxruntime_providers_shared.dll").is_file()
         && [
             "mobilenet.onnx",
             "insightface/det_500m.onnx",

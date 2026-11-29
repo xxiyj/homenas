@@ -14,7 +14,7 @@ pub fn ai_config(s: &Store) -> Value {
         json!({"enabled":false,"paused":false,"face":true,"ocr":true,"labels":true}),
     );
     v["modelDir"] = json!(s.config.cache_dir.join("components/models"));
-    v["modelVersion"] = json!("2026.11.1-photo-quality");
+    v["modelVersion"] = json!(crate::components::photo_ai_model_version());
     if v["quality"] != "fast" {
         v["quality"] = json!("accurate");
     }
@@ -25,6 +25,32 @@ pub fn ai_version(c: &Value) -> String {
         "{}:{}:{}:{}:{}",
         c["modelVersion"], c["face"], c["ocr"], c["labels"], c["quality"]
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ai_version;
+    use serde_json::json;
+
+    #[test]
+    fn photo_ai_processing_version_is_stable_and_tracks_settings() {
+        let config = json!({
+            "modelVersion": crate::components::photo_ai_model_version(),
+            "face": true,
+            "ocr": true,
+            "labels": true,
+            "quality": "accurate"
+        });
+        let first = ai_version(&config);
+        assert_eq!(first, ai_version(&config));
+
+        let mut changed = config.clone();
+        changed["quality"] = json!("fast");
+        assert_ne!(first, ai_version(&changed));
+        changed = config.clone();
+        changed["modelVersion"] = json!("next-model-manifest");
+        assert_ne!(first, ai_version(&changed));
+    }
 }
 
 pub(super) fn api(app: &Arc<App>, s: &Store, u: &User, m: &str, p: &[&str]) -> Result<Reply> {

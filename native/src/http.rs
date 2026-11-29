@@ -407,7 +407,7 @@ async fn handle(app: Arc<App>, peer: SocketAddr, tunnel: bool, req: Request) -> 
         let unchanged = headers
             .get("If-None-Match")
             .is_some_and(|v| v == etag.as_str());
-        return Ok(Response::builder().status(if unchanged {304}else{200}).header("ETag",etag).header("Cache-Control","public, no-cache").header("Content-Type",mime_guess::from_path(name).first_or_octet_stream().as_ref()).header("Content-Security-Policy","default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'").body(if method=="HEAD" || unchanged{Body::empty()}else{Body::from(file.data.into_owned())})?);
+        return Ok(Response::builder().status(if unchanged {304}else{200}).header("ETag",etag).header("Cache-Control","public, no-cache").header("Content-Type",mime_guess::from_path(name).first_or_octet_stream().as_ref()).header("Content-Security-Policy","default-src 'self'; img-src 'self' data: blob: https://webrd01.is.autonavi.com https://webrd02.is.autonavi.com https://webrd03.is.autonavi.com https://webrd04.is.autonavi.com; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'").body(if method=="HEAD" || unchanged{Body::empty()}else{Body::from(file.data.into_owned())})?);
     }
     let origin = format!(
         "http://{}",

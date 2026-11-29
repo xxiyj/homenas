@@ -1,89 +1,272 @@
-const project = (longitude, latitude) => [(longitude - 72) * 15, (Math.log(Math.tan(Math.PI / 4 + 55 * Math.PI / 360)) - Math.log(Math.tan(Math.PI / 4 + latitude * Math.PI / 360))) * 650 + 30];
-function geometryPath(geometry) {
-  const polygons = geometry.type === 'Polygon' ? [geometry.coordinates] : geometry.coordinates;
-  return polygons.map(polygon => polygon.map(ring => ring.map(([lng, lat], i) => `${i ? 'L' : 'M'}${project(lng, lat).map(v => v.toFixed(2)).join(',')}`).join('') + 'Z').join('')).join('');
+const TILE = 256;
+const MIN_ZOOM = 1;
+const MAX_ZOOM = 19;
+const INITIAL_ZOOM = 5;
+const INDEX_ZOOM = 6;
+const INDEX_CELL = 64;
+const INDEX_WORLD = TILE * 2 ** INDEX_ZOOM;
+const INDEX_COLUMNS = Math.ceil(INDEX_WORLD / INDEX_CELL);
+const tileUrl = (z, x, y) => {
+  const shard = ((x + y) % 4) + 1;
+  return `https://webrd0${shard}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x=${x}&y=${y}&z=${z}`;
+};
+const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+function transformLatitude(x, y) {
+  let value = -100 + 2*x + 3*y + .2*y*y + .1*x*y + .2*Math.sqrt(Math.abs(x));
+  value += (20*Math.sin(6*x*Math.PI) + 20*Math.sin(2*x*Math.PI))*2/3;
+  value += (20*Math.sin(y*Math.PI) + 40*Math.sin(y/3*Math.PI))*2/3;
+  value += (160*Math.sin(y/12*Math.PI) + 320*Math.sin(y*Math.PI/30))*2/3;
+  return value;
 }
-const shortName = name => name.replace(/壮族自治区|维吾尔自治区|回族自治区|自治区|特别行政区|省|市/g, '');
-let preparedGeography;
-async function loadGeography(api) {
-  if (preparedGeography) return preparedGeography;
-  const geography = await api('/data/china-map.json');
-  // Cache public geometry only; photo data is fetched with current permissions.
-  preparedGeography = { features: geography.features.map(feature => ({
-    name: feature.name, center: feature.center, path: geometryPath(feature.geometry)
-  })) };
-  return preparedGeography;
+function transformLongitude(x, y) {
+  let value = 300 + x + 2*y + .1*x*x + .1*x*y + .1*Math.sqrt(Math.abs(x));
+  value += (20*Math.sin(6*x*Math.PI) + 20*Math.sin(2*x*Math.PI))*2/3;
+  value += (20*Math.sin(x*Math.PI) + 40*Math.sin(x/3*Math.PI))*2/3;
+  value += (150*Math.sin(x/12*Math.PI) + 300*Math.sin(x/30*Math.PI))*2/3;
+  return value;
 }
-const candidates = [];
-for (let row = -8; row <= 8; row++) for (let col = -8; col <= 8; col++) candidates.push({ dx: col * 84, dy: row * 108 });
-candidates.sort((a, b) => a.dx ** 2 + a.dy ** 2 - b.dx ** 2 - b.dy ** 2);
+export function mapCoordinates(longitude, latitude) {
+  if (longitude < 72.004 || longitude > 137.8347 || latitude < .8293 || latitude > 55.8271) return { longitude, latitude };
+  const a = 6378245, ee = .00669342162296594323, rad = latitude * Math.PI / 180;
+  let dLat = transformLatitude(longitude - 105, latitude - 35);
+  let dLon = transformLongitude(longitude - 105, latitude - 35);
+  const magic = 1 - ee*Math.sin(rad)**2, sqrtMagic = Math.sqrt(magic);
+  dLat = dLat*180/((a*(1-ee)/(magic*sqrtMagic))*Math.PI);
+  dLon = dLon*180/(a/sqrtMagic*Math.cos(rad)*Math.PI);
+  return { longitude: longitude+dLon, latitude: latitude+dLat };
+}
+export function zoomCenterAt(center, ratio, offsetX, offsetY) {
+  return {
+    x: (center.x + offsetX) * ratio - offsetX,
+    y: (center.y + offsetY) * ratio - offsetY
+  };
+}
+function project(longitude, latitude, zoom) {
+  ({ longitude, latitude } = mapCoordinates(longitude, latitude));
+  const size = TILE * 2 ** zoom;
+  const lat = clamp(latitude, -85.05112878, 85.05112878) * Math.PI / 180;
+  return {
+    x: (longitude + 180) / 360 * size,
+    y: (1 - Math.asinh(Math.tan(lat)) / Math.PI) / 2 * size
+  };
+}
+function unproject(x, y, zoom) {
+  const size = TILE * 2 ** zoom;
+  return {
+    longitude: x / size * 360 - 180,
+    latitude: Math.atan(Math.sinh(Math.PI * (1 - 2 * y / size))) * 180 / Math.PI
+  };
+}
+const photoLabel = photo => photo.name || photo.path?.split(/[\\/]/).pop() || '照片';
+function densestCenter(photos, zoom) {
+  if (!photos.length) return project(0, 15, zoom);
+  const groups = new Map();
+  for (const photo of photos) {
+    const point = project(photo.longitude, photo.latitude, zoom);
+    const key = `${Math.floor(point.x / TILE)}:${Math.floor(point.y / TILE)}`;
+    let group = groups.get(key);
+    if (!group) groups.set(key, group = { x: 0, y: 0, count: 0 });
+    group.x += point.x; group.y += point.y; group.count++;
+  }
+  const busiest = [...groups.values()].sort((a, b) => b.count - a.count)[0];
+  return { x: busiest.x / busiest.count, y: busiest.y / busiest.count };
+}
 
-function placeCityPhotos(cities) {
-  const placed = [];
-  return cities.map(city => {
-    const [x, y] = project(city.longitude, city.latitude);
-    const position = candidates.find(({ dx, dy }) => {
-      const box = { left: x + dx - 37, right: x + dx + 44, top: y + dy - 102, bottom: y + dy - 2 };
-      if (box.left < 12 || box.right > 988 || box.top < 12 || box.bottom > 760) return false;
-      if (placed.some(other => box.left < other.right && box.right > other.left && box.top < other.bottom && box.bottom > other.top)) return false;
-      placed.push(box); return true;
-    }) || { dx: 0, dy: 0 };
-    return { ...city, x, y, ...position };
-  });
-}
-
-export async function renderChinaPhotoMap(view, { api, esc, icon, onOpen }) {
-  view.innerHTML = '<p class="muted" role="status">正在整理照片足迹，首次打开需要加载本地地图…</p>';
-  const [data, geography] = await Promise.all([api('/api/photos/map?view=cities'), loadGeography(api)]);
+export async function renderChinaPhotoMap(view, { api, esc, icon, onOpen, onOpenPhoto }) {
+  view.innerHTML = '<p class="muted" role="status">正在整理照片足迹…</p>';
+  const data = await api('/api/photos/map?view=cities');
   if (!view.isConnected) return;
+  const photos = (data.points || []).filter(photo => Number.isFinite(photo.latitude) && Number.isFinite(photo.longitude));
+  const photosByPath = new Map(photos.map(photo => [`${photo.rootId}:${photo.path}`, photo]));
+  const photoGrid = new Map();
+  const photoRows = new Map();
+  for (const photo of photos) {
+    const point = project(photo.longitude, photo.latitude, INDEX_ZOOM);
+    const x = Math.floor(point.x / INDEX_CELL) % INDEX_COLUMNS;
+    const y = Math.floor(point.y / INDEX_CELL);
+    const key = `${x}:${y}`;
+    let bucket = photoGrid.get(key);
+    if (!bucket) photoGrid.set(key, bucket = []);
+    bucket.push(photo);
+    let row = photoRows.get(y);
+    if (!row) photoRows.set(y, row = []);
+    row.push(photo);
+  }
   const cities = data.cities || [];
-  const markers = placeCityPhotos(cities);
-  view.innerHTML = `<div class="collection-toolbar"><div><strong>${cities.length} 个城市与地区 · ${Number(data.locatedCount || 0).toLocaleString('zh-CN')} 张照片</strong><span>点击城市上方的照片，查看当地的时间轴</span></div><span class="map-local-note">中国 · 照片足迹</span></div>
-    <div class="china-map-layout"><div class="china-map-panel"><div class="china-map-controls"><button class="icon-button" data-map-zoom="1" aria-label="放大地图" title="放大地图">${icon('plus', 17)}</button><button class="icon-button" data-map-zoom="-1" aria-label="缩小地图" title="缩小地图">${icon('minus', 17)}</button><button class="button button-secondary" data-map-reset>全国</button></div>
-    <svg class="china-photo-map" viewBox="0 0 1000 800" aria-label="中国照片城市地图"><defs><pattern id="map-grid" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M40 0H0V40" class="china-map-grid" fill="none"/></pattern></defs><rect width="1000" height="800" fill="url(#map-grid)"/>
-    <g class="china-map-regions">${geography.features.map(feature => `<path d="${feature.path}" fill-rule="evenodd"><title>${esc(feature.name || '南海诸岛')}</title></path>`).join('')}</g>
-    <g class="china-map-labels">${geography.features.filter(f => f.name && f.center).map(f => { const [x, y] = project(...f.center); return `<text x="${x}" y="${y}" text-anchor="middle">${esc(shortName(f.name))}</text>`; }).join('')}</g>
-    <g class="china-map-markers">${[...markers].reverse().map(city => { const { x, y, dx, dy } = city; return `<g class="city-photo-marker" data-city-code="${city.code}" transform="translate(${x},${y})" role="button" tabindex="0" aria-label="查看 ${esc(city.name)} ${city.photoCount} 张照片"><title>${esc(city.name)} · ${city.photoCount} 张照片</title><path d="M0 0L${dx} ${dy - 24}" class="city-marker-stem" fill="none"/><circle r="4" class="city-marker-dot"/><g transform="translate(${dx},${dy})"><rect class="city-marker-frame" x="-33" y="-94" width="66" height="70" rx="8"/><svg x="-29" y="-90" width="58" height="58" viewBox="0 0 58 58">${city.cover?.thumbnail ? `<image href="${esc(city.cover.thumbnail)}" width="58" height="58" preserveAspectRatio="xMidYMid slice"/>` : ''}</svg><rect class="city-marker-badge" x="5" y="-98" width="36" height="19" rx="9"/><text class="city-marker-count" x="23" y="-85" text-anchor="middle">${city.photoCount > 999 ? '999+' : city.photoCount}</text><text class="city-marker-name" y="-9" text-anchor="middle">${esc(shortName(city.name))}</text></g></g>`; }).join('')}</g></svg>
-    <div class="china-map-caption">${cities.length ? '拖动地图移动 · 使用 + / − 放大查看' : '暂无可归属城市的照片，带 GPS 的照片会自动显示在地图上'}</div><a class="china-map-source" href="https://datav.aliyun.com/portal/school/atlas/area_selector" target="_blank" rel="noopener">地图数据 © 阿里云 DataV</a></div>
-    <aside class="city-photo-list"><div class="city-list-heading"><h2>有照片的城市</h2><label class="collection-search">${icon('search', 15)}<input type="search" aria-label="搜索照片城市" placeholder="搜索城市"></label></div><div class="city-list-items"></div></aside></div>
-    <p class="muted map-location-note">根据照片的 GPS 信息整理。${data.unlocatedCount ? `另有 ${data.unlocatedCount} 张带 GPS 的照片位于境外或未匹配行政区。` : ''}未携带 GPS 信息的照片不会显示在地图上。</p>`;
-  const list = view.querySelector('.city-list-items');
-  function drawList() {
-    const keyword = view.querySelector('.city-list-heading input').value.trim();
-    const matches = cities.filter(city => `${city.name}${city.province}`.includes(keyword));
-    list.innerHTML = matches.map(city => `<button class="city-album-row" data-city-code="${city.code}">${city.cover?.thumbnail ? `<img src="${esc(city.cover.thumbnail)}" alt="${esc(city.name)}的照片" loading="lazy">` : `<span class="city-cover-placeholder">${icon('image', 20)}</span>`}<span><b>${esc(city.name)}</b><small>${city.photoCount.toLocaleString('zh-CN')} 张照片</small></span>${icon('chevron', 15)}</button>`).join('') || '<p class="muted">暂无匹配的城市照片</p>';
-  }
-  drawList(); view.querySelector('.city-list-heading input').addEventListener('input', drawList);
-  function open(target) { const city = cities.find(city => city.code === target?.dataset.cityCode); if (city) onOpen(city); }
-  list.addEventListener('click', event => open(event.target.closest('[data-city-code]')));
-  const svg = view.querySelector('.china-photo-map');
-  let zoom = 1, panX = 0, panY = 0, drag;
+  view.innerHTML = `<div class="collection-toolbar"><div><strong>${Number(data.locatedCount || 0).toLocaleString('zh-CN')} 张照片有 GPS 位置</strong><span>方形为单张照片，圆形为附近多张照片；滚轮以鼠标位置缩放，按住地图拖动</span></div><span class="map-local-note">世界地图 · 街道级缩放</span></div>
+    <div class="china-map-layout"><div class="china-map-panel"><div class="china-map-controls"><button class="icon-button" data-map-zoom="1" aria-label="放大地图" title="放大地图">${icon('plus', 17)}</button><button class="icon-button" data-map-zoom="-1" aria-label="缩小地图" title="缩小地图">${icon('minus', 17)}</button><button class="button button-secondary" data-map-reset>照片最多</button><span class="map-zoom-level" aria-live="polite"></span></div>
+    <div class="world-photo-map" role="application" aria-label="世界照片足迹地图" tabindex="0"><div class="world-map-tiles" aria-hidden="true"></div><div class="world-map-markers"></div></div>
+    <div class="china-map-caption">照片只在本机标记；底图由高德地图提供，显示地图区域时会连接高德地图服务器。</div><a class="china-map-source" href="https://www.amap.com/" target="_blank" rel="noopener">© 高德地图</a></div>
+    <aside class="city-photo-list"><div class="city-list-heading"><h2>有照片的地点</h2><label class="collection-search">${icon('search', 15)}<input type="search" aria-label="搜索照片地点" placeholder="搜索城市"></label></div><div class="city-list-items"></div></aside></div>
+    <p class="muted map-location-note">地图上的照片按 GPS 坐标显示；未携带 GPS 的照片不会出现在地图上。${data.unlocatedCount ? `当前有 ${Number(data.unlocatedCount).toLocaleString('zh-CN')} 张照片没有可用位置。` : ''}</p>`;
+  const map = view.querySelector('.world-photo-map');
+  const tiles = view.querySelector('.world-map-tiles');
+  const markers = view.querySelector('.world-map-markers');
+  const zoomText = view.querySelector('.map-zoom-level');
   const plus = view.querySelector('[data-map-zoom="1"]'), minus = view.querySelector('[data-map-zoom="-1"]');
-  function update() {
-    const w = 1000 / zoom, h = 800 / zoom;
-    panX = Math.max(-100, Math.min(1100 - w, panX)); panY = Math.max(-100, Math.min(900 - h, panY));
-    svg.setAttribute('viewBox', `${panX} ${panY} ${w} ${h}`);
-    plus.disabled = zoom >= 4; minus.disabled = zoom <= 1;
+  const list = view.querySelector('.city-list-items');
+  let zoom = INITIAL_ZOOM, center = densestCenter(photos, INITIAL_ZOOM), drag = null, suppressClick = false;
+  let frame = 0;
+
+  function photosInView(left, top, width, height) {
+    const factor = 2 ** (INDEX_ZOOM - zoom);
+    const minX = Math.floor((left - 96) * factor / INDEX_CELL);
+    const maxX = Math.floor((left + width + 96) * factor / INDEX_CELL);
+    const minY = clamp(Math.floor((top - 96) * factor / INDEX_CELL), 0, INDEX_COLUMNS - 1);
+    const maxY = clamp(Math.floor((top + height + 96) * factor / INDEX_CELL), 0, INDEX_COLUMNS - 1);
+    const columns = maxX - minX + 1;
+    const result = [];
+    if (columns >= INDEX_COLUMNS) {
+      for (let y = minY; y <= maxY; y++) result.push(...(photoRows.get(y) || []));
+      return result;
+    }
+    const seen = new Set();
+    for (let x = minX; x <= maxX; x++) {
+      const wrappedX = ((x % INDEX_COLUMNS) + INDEX_COLUMNS) % INDEX_COLUMNS;
+      for (let y = minY; y <= maxY; y++) {
+        const key = `${wrappedX}:${y}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const bucket = photoGrid.get(key);
+        if (bucket) result.push(...bucket);
+      }
+    }
+    return result;
   }
-  view.querySelectorAll('[data-map-zoom]').forEach(button => button.addEventListener('click', () => {
-    const old = zoom; zoom = Math.max(1, Math.min(4, zoom * (Number(button.dataset.mapZoom) > 0 ? 1.5 : 1 / 1.5)));
-    panX += 500 / old - 500 / zoom; panY += 400 / old - 400 / zoom;
-    if (zoom === 1) panX = panY = 0; update();
-  }));
-  view.querySelector('[data-map-reset]').addEventListener('click', () => { zoom = 1; panX = panY = 0; update(); });
-  svg.addEventListener('click', event => open(event.target.closest('[data-city-code]')));
-  svg.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(event.target.closest('[data-city-code]')); } });
-  svg.addEventListener('pointerdown', event => {
-    if (event.target.closest('[data-city-code]')) return;
-    drag = { x: event.clientX, y: event.clientY, startX: panX, startY: panY, moved: false }; svg.setPointerCapture(event.pointerId);
+
+  function visiblePoints(width, height) {
+    const world = TILE * 2 ** zoom;
+    const left = center.x - width / 2, top = center.y - height / 2;
+    const groups = new Map();
+    const markerSize = clamp(20 * 2 ** ((zoom - 5) / 3), 20, 68);
+    const cell = clamp(markerSize + 18, 38, 88);
+    for (const photo of photosInView(left, top, width, height)) {
+      const p = project(photo.longitude, photo.latitude, zoom);
+      let x = p.x;
+      x += Math.round((center.x - x) / world) * world;
+      const sx = x - left, sy = p.y - top;
+      if (sx < -cell || sx > width + cell || sy < -cell || sy > height + cell) continue;
+      const key = `${Math.floor(sx / cell)}:${Math.floor(sy / cell)}`;
+      let group = groups.get(key);
+      if (!group) groups.set(key, group = { x: (Math.floor(sx / cell) + .5) * cell, y: (Math.floor(sy / cell) + .5) * cell, count: 0, photo, cityCode: photo.cityCode });
+      group.count++;
+      if (!group.photo.thumbnail && photo.thumbnail) group.photo = photo;
+      if (group.cityCode !== photo.cityCode) group.cityCode = null;
+    }
+    return [...groups.values()];
+  }
+
+  function renderTiles(width, height) {
+    const tileZoom = Math.floor(zoom), scale = 2 ** (zoom - tileZoom);
+    const tileSize = TILE * scale, worldTiles = 2 ** tileZoom;
+    const world = TILE * 2 ** zoom;
+    const left = center.x - width / 2, top = center.y - height / 2;
+    const firstX = Math.floor(left / tileSize) - 1, lastX = Math.ceil((left + width) / tileSize) + 1;
+    const firstY = Math.max(0, Math.floor(top / tileSize) - 1), lastY = Math.min(worldTiles - 1, Math.floor((top + height) / tileSize) + 1);
+    const wanted = new Set(), frag = document.createDocumentFragment();
+    for (let tx = firstX; tx <= lastX; tx++) for (let ty = firstY; ty <= lastY; ty++) {
+      const wrappedX = ((tx % worldTiles) + worldTiles) % worldTiles, key = `${tileZoom}/${wrappedX}/${ty}`;
+      wanted.add(key);
+      let image = tiles.querySelector(`[data-tile="${key}"]`);
+      if (!image) {
+        image = document.createElement('img'); image.dataset.tile = key; image.alt = ''; image.draggable = false;
+        image.src = tileUrl(tileZoom, wrappedX, ty);
+      }
+      image.style.width = `${tileSize}px`; image.style.height = `${tileSize}px`;
+      image.style.left = `${tx * tileSize - left}px`; image.style.top = `${ty * tileSize - top}px`;
+      frag.append(image);
+    }
+    tiles.replaceChildren(frag);
+    for (const image of [...tiles.children]) if (!wanted.has(image.dataset.tile)) image.remove();
+    tiles.style.setProperty('--world-width', `${world}px`);
+  }
+
+  function render() {
+    frame = 0;
+    const rect = map.getBoundingClientRect(), width = rect.width, height = rect.height;
+    if (!width || !height) return;
+    map.dataset.centerX = String(center.x); map.dataset.centerY = String(center.y); map.dataset.zoom = String(zoom);
+    renderTiles(width, height);
+    const groups = visiblePoints(width, height);
+    markers.replaceChildren(...groups.map(group => {
+      const button = document.createElement('button');
+      button.type = 'button'; button.className = `world-photo-marker${group.count > 1 ? ' is-cluster' : ''}`;
+      button.style.left = `${group.x}px`; button.style.top = `${group.y}px`;
+      button.style.setProperty('--photo-marker-size', `${clamp(20 * 2 ** ((zoom - 5) / 3), 20, 68)}px`);
+      button.dataset.photoKey = `${group.photo.rootId}:${group.photo.path}`;
+      button.title = group.count > 1 ? `${group.count} 张附近的照片` : photoLabel(group.photo);
+      button.setAttribute('aria-label', button.title);
+      if (group.photo.thumbnail) {
+        const image = document.createElement('img'); image.src = group.photo.thumbnail; image.alt = ''; image.loading = 'lazy'; button.append(image);
+      } else button.classList.add('no-cover');
+      if (group.count > 1) { const count = document.createElement('span'); count.textContent = group.count > 999 ? '999+' : String(group.count); button.append(count); }
+      return button;
+    }));
+    zoomText.textContent = `z${zoom.toFixed(1)} · 最多 z${MAX_ZOOM}`;
+    plus.disabled = zoom >= MAX_ZOOM; minus.disabled = zoom <= MIN_ZOOM;
+  }
+  function scheduleRender() { if (!frame) frame = requestAnimationFrame(render); }
+  function zoomAt(next, clientX, clientY) {
+    const rect = map.getBoundingClientRect();
+    const px = clientX == null ? rect.width / 2 : clientX - rect.left;
+    const py = clientY == null ? rect.height / 2 : clientY - rect.top;
+    const previousZoom = zoom;
+    zoom = clamp(next, MIN_ZOOM, MAX_ZOOM);
+    const ratio = 2 ** (zoom - previousZoom);
+    const anchored = zoomCenterAt(center, ratio, px - rect.width / 2, py - rect.height / 2);
+    center.x = anchored.x; center.y = anchored.y;
+    scheduleRender();
+  }
+
+  function drawList() {
+    const keyword = view.querySelector('.city-list-heading input').value.trim().toLocaleLowerCase();
+    const places = cities.filter(city => `${city.name}${city.province}`.toLocaleLowerCase().includes(keyword));
+    const foreign = photos.filter(photo => !photo.cityCode && (!keyword || photoLabel(photo).toLocaleLowerCase().includes(keyword))).slice(0, 100);
+    const rows = [
+      ...places.map(city => ({ code: city.code, name: city.name, count: city.photoCount, photo: city.cover, city })),
+      ...foreign.map(photo => ({ code: null, name: photoLabel(photo), count: 1, photo, photoKey: `${photo.rootId}:${photo.path}` }))
+    ].filter(place => !keyword || place.name.toLocaleLowerCase().includes(keyword));
+    list.innerHTML = rows.map(place => `<button class="city-album-row" ${place.code ? `data-city-code="${place.code}"` : `data-photo-key="${esc(place.photoKey)}"`}>${place.photo?.thumbnail ? `<img src="${esc(place.photo.thumbnail)}" alt="" loading="lazy">` : `<span class="city-cover-placeholder">${icon('image', 20)}</span>`}<span><b>${esc(place.name)}</b><small>${Number(place.count).toLocaleString('zh-CN')} 张照片</small></span>${icon('chevron', 15)}</button>`).join('') || '<p class="muted">暂无匹配的地点</p>';
+  }
+  drawList();
+  view.querySelector('.city-list-heading input').addEventListener('input', drawList);
+  function openPhoto(photo) { if (photo && onOpenPhoto) onOpenPhoto(photo); }
+  list.addEventListener('click', event => {
+    const row = event.target.closest('.city-album-row');
+    if (!row) return;
+    if (row.dataset.cityCode) { const city = cities.find(item => item.code === row.dataset.cityCode); if (city) onOpen(city); }
+    else openPhoto(photosByPath.get(row.dataset.photoKey));
   });
-  svg.addEventListener('pointermove', event => {
-    if (!drag || !svg.hasPointerCapture(event.pointerId)) return;
-    const rect = svg.getBoundingClientRect(), scale = Math.min(rect.width / 1000, rect.height / 800) * zoom;
+  markers.addEventListener('click', event => { const marker = event.target.closest('.world-photo-marker'); if (marker) openPhoto(photosByPath.get(marker.dataset.photoKey)); });
+  view.querySelectorAll('[data-map-zoom]').forEach(button => button.addEventListener('click', () => zoomAt(zoom + (Number(button.dataset.mapZoom) > 0 ? 1 : -1))));
+  view.querySelector('[data-map-reset]').addEventListener('click', () => { zoom = INITIAL_ZOOM; center = densestCenter(photos, zoom); scheduleRender(); });
+  map.addEventListener('wheel', event => { event.preventDefault(); zoomAt(zoom + (event.deltaY < 0 ? 0.35 : -0.35), event.clientX, event.clientY); }, { passive: false });
+  map.addEventListener('pointerdown', event => {
+    if (event.target.closest('.world-photo-marker')) return;
+    if (event.button !== 0 && event.pointerType === 'mouse') return;
+    drag = { x: event.clientX, y: event.clientY, center: { ...center }, moved: false };
+    map.setPointerCapture(event.pointerId); map.classList.add('is-dragging'); event.preventDefault();
+  });
+  map.addEventListener('pointermove', event => {
+    if (!drag || !map.hasPointerCapture(event.pointerId)) return;
+    const scale = 2 ** zoom;
     drag.moved ||= Math.abs(event.clientX - drag.x) + Math.abs(event.clientY - drag.y) > 5;
-    panX = drag.startX - (event.clientX - drag.x) / scale; panY = drag.startY - (event.clientY - drag.y) / scale; update();
+    center.x = drag.center.x - (event.clientX - drag.x); center.y = drag.center.y - (event.clientY - drag.y);
+    center.y = clamp(center.y, 0, TILE * scale);
+    scheduleRender();
   });
-  svg.addEventListener('pointerup', event => { if (svg.hasPointerCapture(event.pointerId)) svg.releasePointerCapture(event.pointerId); drag = undefined; });
-  svg.addEventListener('pointercancel', () => { drag = undefined; });
-  update();
+  map.addEventListener('pointerup', event => {
+    if (map.hasPointerCapture(event.pointerId)) map.releasePointerCapture(event.pointerId);
+    if (drag?.moved) { suppressClick = true; setTimeout(() => { suppressClick = false; }, 0); }
+    drag = null; map.classList.remove('is-dragging');
+  });
+  map.addEventListener('pointercancel', () => { drag = null; map.classList.remove('is-dragging'); });
+  map.addEventListener('click', event => { if (suppressClick) event.preventDefault(); });
+  map.addEventListener('keydown', event => {
+    if (event.key === '+' || event.key === '=') zoomAt(zoom + 1);
+    else if (event.key === '-') zoomAt(zoom - 1);
+  });
+  const resize = new ResizeObserver(scheduleRender); resize.observe(map);
+  render();
+  return () => { resize.disconnect(); if (frame) cancelAnimationFrame(frame); };
 }

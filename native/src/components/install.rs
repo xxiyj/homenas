@@ -25,9 +25,9 @@ const FRP: Artifact = Artifact {
 };
 const AI: &[Artifact] = &[
     Artifact {
-        url: "https://github.com/microsoft/onnxruntime/releases/download/v1.31.1/onnxruntime-win-x64-1.31.1.zip",
-        sha: "5869e26bb25314375f2d5ef1877e3ea06b1543d6c710e6e4a1ec2f7177ab4b2c",
-        size: 82929944,
+        url: "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.32.0/microsoft.ml.onnxruntime.1.32.0.nupkg",
+        sha: "a9150bc2992cbbb6722070da9910e1ffa989a8bfc67bdd5bb8e745ca755641db",
+        size: 184391411,
         kind: "runtime",
     },
     Artifact {
@@ -55,6 +55,22 @@ const AI: &[Artifact] = &[
         kind: "label",
     },
 ];
+
+/// Bump when photo inference preprocessing or result interpretation changes.
+const PHOTO_AI_PIPELINE_VERSION: &str = "photo-pipeline-2";
+
+pub fn photo_ai_model_version() -> String {
+    let manifest = format!(
+        "{}:{}",
+        PHOTO_AI_PIPELINE_VERSION,
+        AI.iter()
+            .map(|artifact| artifact.sha)
+            .collect::<Vec<_>>()
+            .join(":")
+    );
+    format!("photo-ai-{}", &store::hash(manifest)[..12])
+}
+
 pub fn install(app: Arc<App>, component: &str) -> Result<()> {
     if !matches!(component, "ai" | "frpc") {
         bail!("未知组件");
@@ -88,7 +104,6 @@ pub fn install(app: Arc<App>, component: &str) -> Result<()> {
             let client = reqwest::blocking::Client::builder()
                 .connect_timeout(Duration::from_secs(15))
                 .timeout(Duration::from_secs(300))
-                .no_proxy()
                 .build()?;
             for (i, a) in artifacts.iter().enumerate() {
                 let mut last = None;
@@ -203,15 +218,7 @@ fn download(
         }
         let path = f.enclosed_name().context("压缩包路径越界")?;
         let name = path.file_name().unwrap_or_default().to_string_lossy();
-        let dest = match a.kind {
-            "frpc" if name == "frpc.exe" => Some(dir.join("frpc.exe")),
-            "runtime" if name.ends_with(".dll") => Some(dir.join("runtime").join(name.as_ref())),
-            "face" if matches!(name.as_ref(), "det_500m.onnx" | "w600k_mbf.onnx") => {
-                Some(dir.join("models/insightface").join(name.as_ref()))
-            }
-            "ocr" => Some(dir.join("models/ocr").join(&path)),
-            _ => None,
-        };
+        let dest = extraction_target(dir, a.kind, &path, &name);
         if let Some(dest) = dest {
             if f.size() > 300 * 1024 * 1024 {
                 bail!("组件文件过大");
@@ -223,6 +230,63 @@ fn download(
         }
     }
     Ok(())
+}
+
+fn extraction_target(
+    dir: &Path,
+    kind: &str,
+    path: &Path,
+    name: &str,
+) -> Option<std::path::PathBuf> {
+    match kind {
+        "frpc" if name == "frpc.exe" => Some(dir.join("frpc.exe")),
+        "runtime" if path.starts_with("runtimes/win-x64/native") && name.ends_with(".dll") => {
+            Some(dir.join("runtime").join(name))
+        }
+        "face" if matches!(name, "det_500m.onnx" | "w600k_mbf.onnx") => {
+            Some(dir.join("models/insightface").join(name))
+        }
+        "ocr" => Some(dir.join("models/ocr").join(path)),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::extraction_target;
+    use std::path::Path;
+
+    #[test]
+    fn nuget_runtime_extraction_only_selects_windows_native_dlls() {
+        let root = Path::new("stage");
+        assert_eq!(
+            extraction_target(
+                root,
+                "runtime",
+                Path::new("runtimes/win-x64/native/onnxruntime.dll"),
+                "onnxruntime.dll"
+            ),
+            Some(root.join("runtime/onnxruntime.dll"))
+        );
+        assert_eq!(
+            extraction_target(
+                root,
+                "runtime",
+                Path::new("runtimes/linux-x64/native/libonnxruntime.so"),
+                "libonnxruntime.so"
+            ),
+            None
+        );
+        assert_eq!(
+            extraction_target(
+                root,
+                "runtime",
+                Path::new("lib/netstandard2.0/Microsoft.ML.OnnxRuntime.dll"),
+                "Microsoft.ML.OnnxRuntime.dll"
+            ),
+            None
+        );
+    }
 }
 
 struct Stage(std::path::PathBuf);

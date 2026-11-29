@@ -221,6 +221,11 @@ async fn uploaded_html_is_sandboxed_and_static_assets_are_revalidated() -> Resul
     assert_eq!(page.status(), StatusCode::OK);
     assert_eq!(page.headers()["Cache-Control"], "public, no-cache");
     assert!(
+        page.headers()["Content-Security-Policy"]
+            .to_str()?
+            .contains("https://webrd01.is.autonavi.com")
+    );
+    assert!(
         !page.headers()["Content-Security-Policy"]
             .to_str()?
             .starts_with("sandbox;")

@@ -1,4 +1,4 @@
-//! Offline city boundaries and the permission-filtered map view.
+//! Offline city boundaries and permission-filtered GPS photo coordinates.
 use super::{excluded, exclusions, visible};
 use crate::{
     api::{Reply, num, ok, strv},
@@ -39,10 +39,10 @@ pub(super) fn map(s: &Store, u: &User) -> Result<Reply> {
             continue;
         };
         let encoded = url::form_urlencoded::byte_serialize(path.as_bytes()).collect::<String>();
-        let photo = json!({"rootId":id,"path":path,"takenAt":date,"latitude":lat,"longitude":lon,"thumbnail":format!("/api/photos/{id}/thumbnail?path={encoded}&v={size}-{mtime}")});
+        let photo = json!({"rootId":id,"path":path,"name":path.rsplit(['/', '\\']).next().unwrap_or(&path),"size":size,"mtime":mtime,"takenAt":date,"timeSource":"mtime","latitude":lat,"longitude":lon,"cityCode":code,"thumbnail":format!("/api/photos/{id}/thumbnail?path={encoded}&v={size}-{mtime}"),"original":format!("/api/photos/{id}/original?path={encoded}")});
         points.push(photo.clone());
+        located += 1;
         if let Some(city) = code.as_deref().and_then(|c| lookup.get(c)) {
-            located += 1;
             let entry=cities.entry(strv(city,"code").into()).or_insert_with(||json!({"code":city["code"],"name":city["name"],"province":city["province"],"longitude":city["center"][0],"latitude":city["center"][1],"photoCount":0,"cover":photo}));
             entry["photoCount"] = json!(num(entry, "photoCount", 0) + 1);
         }

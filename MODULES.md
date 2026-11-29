@@ -62,7 +62,7 @@
 | `photos/windows_image.rs` | 通过 Windows WIC 解码 HEIC/HEIF/AVIF，限制输出像素内存；编解码器由操作系统提供 |
 | `photos/timeline.rs` | 权限/排除/筛选 SQL、总数和年份、稳定排序、游标分页与当前页信息补充 |
 | `photos/collections.rs` | 账号私有相册、智能相册和收藏、人物与人脸指派 |
-| `photos/geography.rs` | 城市数据、坐标归属、地图聚合与可见照片统计 |
+| `photos/geography.rs` | 离线城市坐标归属和权限过滤后的 GPS 照片坐标 |
 | `photos/ai.rs` | AI 配置与处理版本、排队状态、照片 AI 控制接口 |
 
 ## 可选组件模块

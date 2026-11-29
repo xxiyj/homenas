@@ -40,6 +40,7 @@ async function renderPhotos(container) {
 }
 
 async function renderAIView(container, section) {
+  disposePhotoMap();
   photoTimeline.dispose();
   const tabs = `<div class="timeline-filters photo-section-tabs">${[['timeline', '时间轴'], ['albums', '智能相册'], ['people', '人物'], ['map', '地图'], ['text', '文字']].map(([key, label]) => `<button class="button button-secondary ${section === key ? 'is-active' : ''}" data-photo-section="${key}" ${section === key ? 'aria-current="page"' : ''}>${label}</button>`).join('')}</div>`;
   container.classList.add('photo-page'); container.innerHTML = `<div class="timeline-toolbar"><div class="timeline-title"><h1>${({ albums: '智能相册', people: '人物', map: '足迹地图', text: '文字搜索' })[section]}</h1></div><div class="timeline-actions"><button class="icon-button" data-photo-section="timeline" title="返回时间轴">${icon('clock', 17)}</button></div></div>${tabs}<div class="ai-view" aria-busy="true">正在加载…</div>`;
@@ -63,7 +64,8 @@ async function renderAIView(container, section) {
       catch (error) { toast(error.message, 'error'); }
     }));
   } else if (section === 'map') {
-    await renderChinaPhotoMap(view, { api, esc, icon, onOpen: city => { state.photoSection = null; resetPhotoFilters(state, { cityCode: city.code, cityName: city.name }); window.scrollTo({ top: 0 }); loadView(); } });
+    disposePhotoMap();
+    disposePhotoMap = await renderChinaPhotoMap(view, { api, esc, icon, onOpen: city => { state.photoSection = null; resetPhotoFilters(state, { cityCode: city.code, cityName: city.name }); window.scrollTo({ top: 0 }); loadView(); }, onOpenPhoto: openPhoto });
   } else if (section === 'text') {
     view.innerHTML = `<form class="ai-search-form"><input name="text" type="search" placeholder="搜索照片中的文字" value="${esc(state.textSearch || '')}"><button class="button button-primary">搜索</button></form><div id="ai-text-results"></div>`;
     const form = view.querySelector('form'); const results = view.querySelector('#ai-text-results'); const search = async () => { state.textSearch = form.elements.text.value.trim(); if (!state.textSearch) return; const data = await api(`/api/photos?text=${encodeURIComponent(state.textSearch)}&limit=100`); results.innerHTML = data.items.length ? `<div class="ai-list">${data.items.map(photo => `<button class="ai-list-item" data-photo-id="${esc(`${photo.rootId}:${photo.path}`)}"><b>${esc(photo.name)}</b><span>${esc(photo.textPreview || '')}</span></button>`).join('')}</div>` : '<p class="muted">没有匹配照片。</p>'; results.querySelectorAll('[data-photo-id]').forEach(button => button.addEventListener('click', () => { const [rootId, ...pathParts] = button.dataset.photoId.split(':'); const photo = data.items.find(item => `${item.rootId}:${item.path}` === button.dataset.photoId); if (photo) openPhoto(photo); })); }; form.addEventListener('submit', event => { event.preventDefault(); search().catch(error => toast(error.message, 'error')); }); if (state.textSearch) await search();
@@ -72,6 +74,7 @@ async function renderAIView(container, section) {
 }
 
 let closePhoto = () => {};
+let disposePhotoMap = () => {};
 async function openPhoto(photo) {
   closePhoto();
   const metadata = new AbortController();
@@ -150,7 +153,7 @@ async function createAlbum() {
 }
 
 
-scope.onDispose(() => { closePhoto(); photoTimeline.dispose(); });
+scope.onDispose(() => { closePhoto(); disposePhotoMap(); photoTimeline.dispose(); });
 
 return renderPhotos;
 }
