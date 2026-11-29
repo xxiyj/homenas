@@ -62,7 +62,7 @@ async function renderSection(target, section) {
   if (section === 'webdav') return renderWebdavSettings(target);
   if (section === 'connectivity') return renderFrpcSettings(target, { api, post, toast, icon, esc, loadSystem, scope, native: state.system?.native, owner: state.user.role === 'owner', relay: state.system?.relay });
   if (section === 'about') {
-  target.innerHTML = `<div class="settings-section-head"><div><h2>关于 HomeNAS</h2><p>轻量的 Windows 家庭私有云</p></div><span class="version-pill">版本 0.1.1</span></div><div class="about-list"><div><span>服务状态</span><b><i class="status-dot"></i> 正常运行</b></div><div><span>运行时间</span><b>${Math.floor((state.system?.uptimeSeconds || 0) / 3600)} 小时 ${Math.floor(((state.system?.uptimeSeconds || 0) % 3600) / 60)} 分钟</b></div><div><span>当前账号</span><b>${esc(state.user.username)} · ${state.user.role === 'owner' ? '所有者' : '家庭成员'}</b></div><div><span>存储</span><b>${state.roots.length} 个共享文件夹</b></div><div><span>照片索引</span><b>${state.system?.photoCount || 0} 张</b></div><div><span>项目地址</span><b><a class="about-project-link" href="https://github.com/xxiyj/homenas" target="_blank" rel="noopener noreferrer">GitHub · HomeNAS</a></b></div></div><div class="about-footer">原始文件保存在你选择的磁盘目录中。</div>`;
+  target.innerHTML = `<div class="settings-section-head"><div><h2>关于 HomeNAS</h2><p>轻量的 Windows 家庭私有云</p></div><span class="version-pill">版本 0.1.2</span></div><div class="about-list"><div><span>服务状态</span><b><i class="status-dot"></i> 正常运行</b></div><div><span>运行时间</span><b>${Math.floor((state.system?.uptimeSeconds || 0) / 3600)} 小时 ${Math.floor(((state.system?.uptimeSeconds || 0) % 3600) / 60)} 分钟</b></div><div><span>当前账号</span><b>${esc(state.user.username)} · ${state.user.role === 'owner' ? '所有者' : '家庭成员'}</b></div><div><span>存储</span><b>${state.roots.length} 个共享文件夹</b></div><div><span>照片索引</span><b>${state.system?.photoCount || 0} 张</b></div><div><span>项目地址</span><b class="about-project-links"><a class="about-project-link" href="https://github.com/xxiyj/homenas" target="_blank" rel="noopener noreferrer">GitHub</a><a class="about-project-link" href="https://gitee.com/capitalist/homenas" target="_blank" rel="noopener noreferrer">Gitee</a></b></div></div><div class="about-footer">原始文件保存在你选择的磁盘目录中。</div>`;
   }
   if (section === 'backups') return renderBackups(target);
 }
@@ -92,16 +92,23 @@ async function renderPhotoAISettings(target) {
   });
   const statusNote = target.querySelector('.settings-note');
   statusNote.setAttribute('role', 'status');
+  statusNote.classList.add('photo-ai-status-note');
   let statusTimer;
   const alive = () => !scope.signal.aborted && statusNote.isConnected;
   const showStatus = data => {
     if (!alive()) return;
     const counts = Object.fromEntries(data.counts.map(row => [row.status, row.count]));
     const message = !data.config.enabled ? '照片 AI 未启用。' : data.config.paused ? '分析已暂停。' : '';
-    statusNote.textContent = `${message}处理中 ${data.queue.active}，等待 ${data.queue.waiting}，完成 ${counts.complete || 0}，失败 ${counts.failed || 0}。重新分析会保留手动确认的人物归属。`;
-    if (data.currentTask?.path) statusNote.append(document.createTextNode(` 正在分析：${data.currentTask.path}`));
+    statusNote.replaceChildren(document.createTextNode(`${message}处理中 ${data.queue.active}，等待 ${data.queue.waiting}，完成 ${counts.complete || 0}，失败 ${counts.failed || 0}。重新分析会保留手动确认的人物归属。`));
+    if (data.currentTask?.path) {
+      const current = document.createElement('div');
+      current.className = 'ai-status-detail';
+      current.textContent = `正在分析：${data.currentTask.path}`;
+      statusNote.append(current);
+    }
     for (const row of data.recentErrors || []) {
       const error = document.createElement('div');
+      error.className = 'ai-status-detail';
       error.textContent = `${row.path}：${row.error || '分析失败，可重新分析重试'}`;
       statusNote.append(error);
     }

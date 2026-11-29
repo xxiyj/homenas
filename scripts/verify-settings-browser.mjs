@@ -124,9 +124,14 @@ check(savedB?.querySelector('[data-folder-write]').getAttribute('aria-pressed')=
 check(savedSub?.querySelector('[data-folder-write]').getAttribute('aria-pressed')==='false'&&savedSub.querySelector('[data-folder-delete]').getAttribute('aria-pressed')==='true','子文件夹独立删除权限回显错误');
 check(document.querySelector('#page-content')===originalPage,'编辑或错误后跳转');
 const rect=dialog.getBoundingClientRect();check(rect.left>=0&&rect.right<=innerWidth&&rect.top>=0&&rect.bottom<=innerHeight+1,'弹窗超出视口');
+const aiStatus=document.createElement('div');aiStatus.className='settings-note photo-ai-status-note';aiStatus.textContent='处理中 1，等待 0';
+const longPath=document.createElement('div');longPath.className='ai-status-detail';longPath.textContent='正在分析：nas/2024/05/28/'+('very-long-photo-path/'.repeat(25))+'IMG_20240528.jpg';aiStatus.append(longPath);document.querySelector('#settings-content').append(aiStatus);
+const statusRect=aiStatus.getBoundingClientRect(),settingsRect=document.querySelector('#settings-content').getBoundingClientRect();
+check(statusRect.right<=settingsRect.right+1,'照片 AI 长路径撑宽了设置面板');
+check(longPath.scrollWidth<=longPath.clientWidth+1,'照片 AI 长路径没有在面板内换行');
 check(document.documentElement.scrollWidth<=innerWidth,'页面横向溢出');
 check(errors.length===0,errors.join(';'));
-document.body.dataset.result=JSON.stringify({ok:true,width:innerWidth,noNavigation:true,defaultRead:true,multipleFolders:true,edit:true,duplicateRetainsForm:true,storageTags:true,saveRollback:true,selectAll:true,crossDirectoryPicker:true,newSubfolders:true,cancelAndRetry:true});
+document.body.dataset.result=JSON.stringify({ok:true,width:innerWidth,noNavigation:true,defaultRead:true,multipleFolders:true,edit:true,duplicateRetainsForm:true,storageTags:true,saveRollback:true,selectAll:true,crossDirectoryPicker:true,newSubfolders:true,cancelAndRetry:true,photoAiPathWrap:true});
 }catch(e){document.body.dataset.result=JSON.stringify({ok:false,error:e.message,errors,body:document.querySelector('#app')?.textContent.slice(0,800)})}
 </script>`;
 const server=http.createServer(async(req,res)=>{

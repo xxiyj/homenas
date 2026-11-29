@@ -648,6 +648,8 @@ h1, h2, p { margin-top: 0; }
 }
 .permission-pill, .role-pill, .version-pill { padding: 4px 7px; color: var(--green); border-radius: var(--radius-control); background: var(--green-soft); font-size: 0.642857rem; white-space: nowrap; }
 .settings-note { display: flex; align-items: center; gap: 8px; margin-top: 15px; padding: 10px; color: var(--green); background: var(--green-soft); border-radius: var(--radius-control); font-size: 0.642857rem; line-height: 1.6; }
+.settings-note.photo-ai-status-note { display: block; box-sizing: border-box; width: 100%; min-width: 0; max-width: 100%; overflow: hidden; }
+.photo-ai-status-note .ai-status-detail { display: block; box-sizing: border-box; width: 100%; min-width: 0; max-width: 100%; margin-top: 4px; overflow-wrap: anywhere; word-break: break-word; }
 .settings-note.warning-note { color: var(--amber); background: var(--amber-soft); }
 .members-head, .member-row { display: grid; grid-template-columns: minmax(120px, 1fr) minmax(150px, 1.5fr) 90px 34px; align-items: center; gap: 10px; }
 .members-head { min-height: 35px; color: var(--muted); font-size: 0.642857rem; }
@@ -759,6 +761,7 @@ h1, h2, p { margin-top: 0; }
 .about-list span { color: var(--muted); }
 .about-list b { color: var(--text); font-weight: 600; }
 .about-list b .status-dot { margin-right: 5px; }
+.about-project-links { display: inline-flex; gap: 14px; }
 .about-project-link { color: var(--green); text-decoration: none; }
 .about-project-link:hover, .about-project-link:focus-visible { text-decoration: underline; }
 .about-footer { padding-top: 16px; color: var(--muted); font-size: 0.642857rem; }
