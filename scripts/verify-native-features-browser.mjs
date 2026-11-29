@@ -1,0 +1,116 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import net from 'node:net';
+import crypto from 'node:crypto';
+import { spawn, execFileSync } from 'node:child_process';
+import { withBrowser } from './headless-browser.mjs';
+
+const exe = path.resolve(process.argv[2] || 'artifacts/HomeNAS.exe');
+const work = await fs.mkdtemp(path.join(os.tmpdir(), 'HomeNAS features '));
+const root = path.join(work, '共享 中文');
+await fs.mkdir(path.join(root, '目标'), { recursive: true });
+await fs.writeFile(path.join(root, 'Needle中文.txt'), 'Preview and copy fixture');
+for (let i = 0; i < 25; i++) await fs.writeFile(path.join(root, `Needle-${String(i).padStart(2, '0')}.txt`), 'x'.repeat(i + 1));
+await fs.writeFile(path.join(root, '文字照片.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGNQaDiAFTEMLQkAOsZYAYJCUNYAAAAASUVORK5CYII=', 'base64'));
+const server = net.createServer();
+await new Promise(r => server.listen(0, '127.0.0.1', r));
+const port = server.address().port;
+await new Promise(r => server.close(r));
+const origin = `http://127.0.0.1:${port}`;
+const child = spawn(exe, ['--headless', '--test-mode', '--data-dir', path.join(work, 'data'), '--port', String(port)], { windowsHide: true, stdio: 'ignore' });
+const pause = ms => new Promise(r => setTimeout(r, ms));
+const check = (value, message) => { if (!value) throw Error(message); };
+try {
+  for (let i = 0; ; i++) { try { if ((await fetch(origin + '/api/setup/status')).ok) break; } catch {} if (i >= 149) throw Error('Startup timeout'); await pause(100); }
+  const result = await withBrowser(origin, 1366, 900, async call => {
+    const evaluate = async expression => { const r = await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }); if (r.result.exceptionDetails) throw Error(JSON.stringify(r.result.exceptionDetails)); return r.result.result.value; };
+    const until = async expression => { for (let i = 0; i < 150; i++) { if (await evaluate(expression)) return; await pause(100); } throw Error('DOM timeout: ' + expression + ' ' + await evaluate('document.body.innerText')); };
+    const click = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
+    const menu = async label => { await until(`!![...document.querySelectorAll('dialog[open] .menu-choice')].find(x=>x.textContent.includes(${JSON.stringify(label)}))`); await evaluate(`[...document.querySelectorAll('dialog[open] .menu-choice')].find(x=>x.textContent.includes(${JSON.stringify(label)})).click()`); };
+    const shot = async name => { await until('document.querySelectorAll(".toast").length===0'); const r = await call('Page.captureScreenshot', { format: 'png' }); await fs.writeFile(path.join(work, name + '.png'), Buffer.from(r.result.data, 'base64')); };
+    const helpers = `window.errors=[];addEventListener('error',e=>errors.push(e.message));addEventListener('unhandledrejection',e=>errors.push(String(e.reason)));window.req=async(url,method='GET',body)=>{const r=await fetch(url,{method,headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});const d=await r.json();if(!r.ok)throw Error(JSON.stringify(d));return d;};`;
+    await until('!!document.querySelector("#setup-form")');
+    await evaluate(helpers);
+    await evaluate(`req('/api/setup','POST',{username:'owner',password:'FeatureTest12345!',rootPath:${JSON.stringify(root)},autostart:false})`);
+    await call('Page.reload');
+    await until('!!document.querySelector("[data-view=files]")');
+    await evaluate(helpers);
+    await evaluate(`req('/api/settings/photo-locations','PUT',{rootIds:[1]})`);
+    const note = await evaluate(`req('/api/notes','POST',{title:'搜索测试笔记',html:'<p>Needle中文 body search fixture</p>'})`);
+    await until(`(async()=>{const d=await req('/api/files/search?q=Needle&limit=100');return d.items.length===26;})()`);
+    await until(`(async()=>{const d=await req('/api/photos?limit=8');return d.items.length===1;})()`);
+    // Seed OCR output only in this disposable database. OCR inference is outside this UI regression.
+    execFileSync('python', ['-c', "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute(\"INSERT OR REPLACE INTO photo_text(root_id,relative_path,text) VALUES(1,?,?)\",('文字照片.png','Needle中文')); c.commit()", path.join(work, 'data', 'homenas-rust.sqlite')], { windowsHide: true });
+    await click('[data-view=health]');
+    await until('document.querySelectorAll(".health-disk").length===1');
+    await click('#health-diagnose');
+    await until('document.querySelector("#health-diagnostic-result").textContent.includes("检查通过")');
+    check(await evaluate('document.querySelector("#health-summary").textContent.includes("0 个离线")'), 'Online root health');
+    await shot('health-desktop');
+    await click('[data-view=files]');
+    await until('!!document.querySelector("#upload-input")');
+    await evaluate(`(()=>{const d=new DataTransfer();d.items.add(new File(['upload-fixture'],'新上传.txt',{type:'text/plain'}));const i=document.querySelector('#upload-input');i.files=d.files;i.dispatchEvent(new Event('change'));document.querySelector('[data-view=transfers]').click();})()`);
+    await until('document.querySelector(".transfer-list").textContent.includes("已完成")');
+    check(await fs.readFile(path.join(root, '新上传.txt'), 'utf8') === 'upload-fixture', 'Real XHR upload bytes');
+    await shot('transfers-desktop');
+    await click('[data-view=files]');
+    await until('!!document.querySelector("#upload-input")');
+    await evaluate(`(()=>{const d=new DataTransfer();d.items.add(new File(['refresh-fixture'],'自动刷新.txt'));const i=document.querySelector('#upload-input');i.files=d.files;i.dispatchEvent(new Event('change'));})()`);
+    await until(`!!document.querySelector('[data-file-path="自动刷新.txt"]')`);
+    const more = '[data-file-path="Needle中文.txt"] [data-action=more]';
+    await click(more); await menu('预览');
+    await until('!!document.querySelector(".file-preview-dialog iframe")');
+    check(await evaluate(`document.querySelector('.file-preview-dialog iframe').getAttribute('sandbox')===''`), 'Sandbox preview');
+    check(await evaluate(`(async()=>{const r=await fetch(document.querySelector('.file-preview-dialog iframe').src);return r.ok&&(await r.text())==='Preview and copy fixture';})()`), 'Preview content');
+    await click('.file-preview-dialog .dialog-close');
+    for (const moving of [false, true]) {
+      await click(more); await menu(moving ? '移动到' : '复制到'); await menu('家庭文件');
+      await menu('文件夹：目标'); await menu('放入当前文件夹');
+      await until('!!document.querySelector("dialog[open] [name=value]")');
+      await evaluate(`document.querySelector('dialog[open] [name=value]').value=${JSON.stringify(moving ? '移动.txt' : '副本.txt')};document.querySelector('dialog[open] [value=ok]').click()`);
+      await until(`document.querySelectorAll('dialog[open]').length===0 && [...document.querySelectorAll('.toast')].some(x=>x.textContent.includes(${JSON.stringify(moving ? '已移动' : '复制完成')}))`);
+      check(await fs.readFile(path.join(root, '目标', moving ? '移动.txt' : '副本.txt'), 'utf8') === 'Preview and copy fixture', 'Copy/move bytes');
+    }
+    await until(`!document.querySelector('[data-file-path="Needle中文.txt"]')`);
+    check(await evaluate(`(async()=>{const d=await req('/api/recycle');return d.items.some(x=>x.path==='Needle中文.txt');})()`), 'Move source recoverable');
+    await click('[data-sort=size]');
+    await until('document.querySelector("[data-sort=size]").textContent.includes("↑")');
+    await shot('files-desktop');
+    const search = async query => { await evaluate(`(()=>{const i=document.querySelector('#global-search');i.value=${JSON.stringify(query)};i.dispatchEvent(new Event('input'));i.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}));})()`); await until('!!document.querySelector(".unified-results section")'); };
+    await search('Needle');
+    await until('document.querySelectorAll("#search-file-rows tr").length===20');
+    await click('#search-files-more');
+    await until('document.querySelectorAll("#search-file-rows tr").length===25');
+    check(await evaluate('document.querySelector("#search-files-more").hidden'), 'Search pagination end');
+    await search('Needle中文');
+    await until('document.querySelectorAll("[data-photo]").length===1 && document.querySelectorAll("[data-note]").length===1');
+    await shot('search-desktop');
+    await click('[data-photo]');
+    await until('!!document.querySelector(".photo-dialog[open]")');
+    await until('!!document.querySelector(".photo-viewer img:not([hidden])")');
+    await click('#close-photo');
+    await search('Needle中文'); await click(`[data-note="${note.note.id}"]`);
+    await until('document.querySelector("#note-title")?.value==="搜索测试笔记"');
+    check(await evaluate('document.querySelector("#notes-search").value==="Needle中文"'), 'Note query handoff');
+    await search('副本'); await until('document.querySelectorAll("#search-file-rows tr").length===1');
+    await click('[data-open-file]');
+    await until(`!!document.querySelector('[data-file-path="目标/副本.txt"]')`);
+    check(await evaluate('document.querySelector("#file-filter").value==="副本.txt"'), 'File result positioned');
+    await call('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+    for (const view of ['health', 'transfers', 'files']) {
+      await click(`[data-view=${view}]`); await pause(400); await shot(view + '-mobile');
+      check(!await evaluate('document.documentElement.scrollWidth>innerWidth'), view + ' mobile overflow');
+      if (view === 'files') check(await evaluate(`(()=>{const wrap=document.querySelector('.file-table-wrap');return document.querySelector('.name-column').getBoundingClientRect().width>=200 && wrap.scrollWidth>wrap.clientWidth;})()`), 'Mobile filenames remain readable with internal table scrolling');
+    }
+    await search('Needle中文'); await shot('search-mobile');
+    check(!await evaluate('document.documentElement.scrollWidth>innerWidth'), 'Search mobile overflow');
+    check(await evaluate(`[...document.querySelectorAll('.unified-result-group')].every(x=>x.getBoundingClientRect().right<=innerWidth)`), 'Search cards fit mobile viewport');
+    check((await evaluate('window.errors')).length === 0, 'No browser errors: ' + JSON.stringify(await evaluate('window.errors')));
+    return { passed: true, checks: ['real upload survives navigation and refreshes file list', 'health volume capacity and database diagnostics', 'sandboxed text preview', 'copy/move bytes and recycled source', 'file sorting and search pagination', 'file/note/OCR-photo result navigation', '390px mobile layout without page overflow'], fixtureBoundary: 'OCR text seeded in disposable SQLite; inference not tested' };
+  });
+  result.exeSha256 = crypto.createHash('sha256').update(await fs.readFile(exe)).digest('hex');
+  result.work = work;
+  await fs.writeFile(path.join(work, 'report.json'), JSON.stringify(result, null, 2));
+  console.log(JSON.stringify(result, null, 2));
+} finally { child.kill(); }

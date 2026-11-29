@@ -1,0 +1,19 @@
+serverAddr = "nas.example.com"
+serverPort = 7000
+loginFailExit = false
+auth.method = "token"
+auth.token = "REPLACE_WITH_THE_SAME_SECRET_AS_FRPS"
+auth.additionalScopes = ["HeartBeats", "NewWorkConns"]
+transport.tls.enable = true
+transport.tls.trustedCaFile = "C:/HomeNAS/relay-ca.crt"
+transport.tls.serverName = "nas.example.com"
+log.to = "console"
+log.level = "info"
+log.disablePrintColor = true
+
+[[proxies]]
+name = "home-nas"
+type = "tcp"
+localIP = "127.0.0.1"
+localPort = 4173
+remotePort = 7417

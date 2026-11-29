@@ -1,0 +1,17 @@
+{
+  "name": "home-nas",
+  "version": "0.1.0",
+  "private": true,
+  "description": "HomeNAS Rust portable EXE; Node is used only for development browser checks.",
+  "type": "module",
+  "scripts": {
+    "start": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/start-native.ps1",
+    "dev": "cargo run --manifest-path native/Cargo.toml --target x86_64-pc-windows-msvc",
+    "check": "cargo check --manifest-path native/Cargo.toml --target x86_64-pc-windows-msvc",
+    "test": "cargo test --manifest-path native/Cargo.toml --target x86_64-pc-windows-msvc",
+    "package": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/package-native.ps1"
+  },
+  "devDependencies": {
+    "sharp": "^0.35.5"
+  }
+}

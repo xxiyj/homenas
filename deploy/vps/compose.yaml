@@ -1,0 +1,29 @@
+services:
+  caddy:
+    image: caddy:2.10.2-alpine
+    restart: unless-stopped
+    ports:
+      - '80:80'
+      - '443:443'
+    environment:
+      NAS_DOMAIN: ${NAS_DOMAIN:?Set NAS_DOMAIN in .env}
+      ACME_EMAIL: ${ACME_EMAIL:?Set ACME_EMAIL in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - frps
+  frps:
+    image: ghcr.io/fatedier/frps:v0.72.0
+    restart: unless-stopped
+    command: ['-c', '/etc/frp/frps.toml']
+    ports:
+      - '7000:7000'
+    volumes:
+      - ./frps.toml:/etc/frp/frps.toml:ro
+      - ./tls:/etc/frp/tls:ro
+    # The NAS proxy port 7417 is reachable only within the Docker network.
+volumes:
+  caddy_data:
+  caddy_config:

@@ -1,0 +1,11 @@
+bindPort = 7000
+proxyBindAddr = "0.0.0.0"
+auth.method = "token"
+auth.token = "REPLACE_WITH_64_HEX_CHAR_SECRET"
+auth.additionalScopes = ["HeartBeats", "NewWorkConns"]
+allowPorts = [{ single = 7417 }]
+transport.tls.force = true
+transport.tls.certFile = "/etc/frp/tls/server.crt"
+transport.tls.keyFile = "/etc/frp/tls/server.key"
+log.to = "console"
+log.level = "warn"

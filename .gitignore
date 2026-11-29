@@ -1,0 +1,28 @@
+node_modules/
+native/target/
+/__pycache__/
+*.py[cod]
+/artifacts/
+/legacy/
+/models/manifest.example.json
+/.claude/
+/.tmp/
+/.service/
+.data/
+# Local photo AI model binaries and the generated, installed manifest.
+models/**/*.onnx
+models/**/*.zip
+models/manifest.json
+*.log
+.env
+.env.*
+!.env.example
+.service/
+artifacts/*.zip
+deploy/vps/.env
+deploy/vps/frps.toml
+deploy/vps/meshcentral-data/
+deploy/windows/frpc.toml
+
+# Private legacy code/config snapshots
+backups/
