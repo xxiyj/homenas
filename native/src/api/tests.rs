@@ -116,6 +116,65 @@ fn file_sorting_search_pagination_and_health_respect_visible_roots() -> Result<(
     );
     Ok(())
 }
+
+#[test]
+fn file_listing_reports_recursive_visible_folder_sizes() -> Result<()> {
+    let f = Fixture::new()?;
+    let cookie = f.cookie(&f.owner)?;
+    let nested = f.root.join("Documents").join("Nested");
+    let unicode_nested = f.root.join("文档").join("子目录");
+    fs::create_dir_all(&nested)?;
+    fs::create_dir_all(&unicode_nested)?;
+    fs::write(f.root.join("Documents/one.txt"), [0; 5])?;
+    fs::write(nested.join("two.txt"), [0; 11])?;
+    fs::write(unicode_nested.join("文件.txt"), [0; 7])?;
+    fs::create_dir(f.root.join("Empty"))?;
+    {
+        let s = f.app.store.lock().unwrap();
+        for (path, name, size) in [
+            ("Documents/one.txt", "one.txt", 5),
+            ("Documents/Nested/two.txt", "two.txt", 11),
+            ("文档/子目录/文件.txt", "文件.txt", 7),
+        ] {
+            s.db.execute(
+                "INSERT INTO file_names(root_id,relative_path,name,name_fold,type,size) VALUES(1,?1,?2,?3,'file',?4)",
+                params![path, name, name.to_lowercase(), size],
+            )?;
+        }
+    }
+
+    let value = json_reply(call(
+        &f,
+        &cookie,
+        "GET",
+        "/api/files",
+        json!({}),
+        json!({"rootId":1,"path":"","limit":200}),
+        false,
+    )?);
+    let items = value["items"].as_array().unwrap();
+    let size = |name: &str| {
+        items.iter().find(|item| item["name"] == name).unwrap()["size"]
+            .as_u64()
+            .unwrap()
+    };
+    assert_eq!(size("Documents"), 16);
+    assert_eq!(size("Empty"), 0);
+
+    let value = json_reply(call(
+        &f,
+        &cookie,
+        "GET",
+        "/api/files",
+        json!({}),
+        json!({"rootId":1,"path":"文档","limit":200}),
+        false,
+    )?);
+    assert_eq!(value["items"][0]["name"], "子目录");
+    assert_eq!(value["items"][0]["size"], 7);
+    Ok(())
+}
+
 fn denied(reply: Result<Reply>, prefix: &str) {
     match reply {
         Err(e) => assert!(e.to_string().starts_with(prefix), "{e:#}"),

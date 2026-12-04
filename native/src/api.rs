@@ -310,7 +310,7 @@ pub fn dispatch(app: &Arc<App>, s: &mut Store, c: ContextData) -> Result<Reply> 
                 None,
             ));
         }
-        "/api/files" => return files(s, &u, q),
+        "/api/files" => return files(app, s, &u, q),
         "/api/files/search" => {
             let term = strv(q, "q").to_lowercase();
             let offset = num(q, "offset", 0).clamp(0, 100_000) as usize;
@@ -649,14 +649,14 @@ fn folders(q: &Value) -> Result<Reply> {
     folders.sort_by(|a, b| natord::compare(strv(a, "name"), strv(b, "name")));
     ok(json!({"path":p,"parent":p.parent(),"folders":folders}))
 }
-fn files(s: &Store, u: &User, q: &Value) -> Result<Reply> {
+fn files(app: &Arc<App>, s: &Store, u: &User, q: &Value) -> Result<Reply> {
     let id = num(q, "rootId", 0);
     let root = store::permission(s, u, id, false, false)?;
     let rel = strv(q, "path");
     let path = paths::resolve(s, &root, rel, false)?;
     let mut items = vec![];
     let filter = strv(q, "q").to_lowercase();
-    for e in fs::read_dir(path)? {
+    for e in fs::read_dir(&path)? {
         let e = e?;
         let name = e.file_name().to_string_lossy().into_owned();
         if paths::name(&name).is_err() || !name.to_lowercase().contains(&filter) {
@@ -672,6 +672,16 @@ fn files(s: &Store, u: &User, q: &Value) -> Result<Reply> {
         }
         let meta = e.metadata()?;
         items.push(json!({"name":name,"path":relative,"type":if meta.is_dir(){"folder"}else{"file"},"size":meta.len(),"modifiedAt":meta.modified().ok().map(chrono::DateTime::<chrono::Utc>::from).map(|x|x.to_rfc3339()),"extension":e.path().extension().map(|x|x.to_string_lossy().to_lowercase()).unwrap_or_default()}));
+    }
+    if items.iter().any(|item| item["type"] == "folder") {
+        let sizes = visible_folder_sizes(s, id, rel)?;
+        for item in &mut items {
+            if item["type"] == "folder" {
+                if let Some(size) = item["name"].as_str().and_then(|name| sizes.get(name)) {
+                    item["size"] = json!(size);
+                }
+            }
+        }
     }
     let descending = strv(q, "direction") == "desc";
     let sort = strv(q, "sort");
@@ -694,8 +704,49 @@ fn files(s: &Store, u: &User, q: &Value) -> Result<Reply> {
     let name: String =
         s.db.query_row("SELECT name FROM roots WHERE id=?1", [id], |r| r.get(0))?;
     ok(
-        json!({"root":{"id":id,"name":name},"path":rel,"items":items.into_iter().skip(page.saturating_mul(limit)).take(limit).collect::<Vec<_>>(),"total":total,"page":page,"limit":limit}),
+        json!({"root":{"id":id,"name":name},"path":rel,"items":items.into_iter().skip(page.saturating_mul(limit)).take(limit).collect::<Vec<_>>(),"total":total,"page":page,"limit":limit,"indexing":app.indexing.load(std::sync::atomic::Ordering::Relaxed)}),
     )
+}
+
+fn visible_folder_sizes(
+    s: &Store,
+    root_id: i64,
+    relative: &str,
+) -> Result<std::collections::HashMap<String, u64>> {
+    let mut sizes = std::collections::HashMap::new();
+    let prefix = if relative.is_empty() {
+        String::new()
+    } else {
+        format!("{relative}/")
+    };
+    let rows = if relative.is_empty() {
+        s.db.prepare_cached(
+            "SELECT CASE WHEN instr(relative_path,'/')=0 THEN relative_path ELSE substr(relative_path,1,instr(relative_path,'/')-1) END,SUM(size) FROM file_names WHERE root_id=?1 AND type='file' GROUP BY 1",
+        )?
+        .query_map([root_id], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+    } else {
+        // Slash sorts before every valid filename character. Incrementing it to `0`
+        // gives an exclusive B-tree bound for all paths under this directory.
+        let upper = format!("{relative}0");
+        s.db.prepare_cached(
+            "WITH descendants AS (SELECT substr(relative_path,?2) AS tail,size FROM file_names WHERE root_id=?1 AND type='file' AND relative_path>=?3 AND relative_path<?4) SELECT CASE WHEN instr(tail,'/')=0 THEN tail ELSE substr(tail,1,instr(tail,'/')-1) END,SUM(size) FROM descendants GROUP BY 1",
+        )?
+        .query_map(
+            rusqlite::params![root_id, prefix.chars().count() as i64 + 1, prefix, upper],
+            |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            },
+        )?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    for (path, size) in rows {
+        if paths::name(&path).is_err() {
+            continue;
+        }
+        sizes.insert(path, size.max(0) as u64);
+    }
+    Ok(sizes)
 }
 fn settings(
     app: &Arc<App>,

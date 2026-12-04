@@ -5,9 +5,13 @@ async function renderFiles(container) {
   if (!state.roots.length) return renderNoRoots(container);
   if (!state.activeRoot) state.activeRoot = state.roots[0];
   const result = await api(`/api/files?rootId=${state.activeRoot.id}&path=${encodeURIComponent(state.folder)}&page=${state.filePage || 0}&limit=200&q=${encodeURIComponent(state.fileFilter || '')}&sort=${encodeURIComponent(state.fileSort || 'name')}&direction=${state.fileSortDirection === -1 ? 'desc' : 'asc'}`); state.files = result.items;
+  if (result.indexing && state.files.some(item => item.type === 'folder')) {
+    const refreshTimer = setTimeout(() => loadView(), 10000);
+    scope.onDispose(() => clearTimeout(refreshTimer));
+  }
   const crumbs = state.folder.split('/').filter(Boolean);
   let ordered = [...state.files]; const sort = state.fileSort || 'name'; const direction = state.fileSortDirection || 1;
-  container.innerHTML = `<div class="page-heading compact"><div><div class="eyebrow">我的存储</div><h1>文件</h1><p class="muted">浏览、筛选和批量管理共享文件。</p></div><div class="heading-actions"><button class="button button-secondary" id="manage-shares">分享管理</button><button class="button button-secondary" id="open-recycle">回收站</button>${state.activeRoot.canWrite ? `<button class="button button-secondary" id="new-folder">${icon('plus', 16)} 新建文件夹</button><label class="button button-secondary upload-button">上传文件夹<input id="upload-directory" type="file" webkitdirectory multiple hidden></label><label class="button button-primary upload-button">${icon('upload', 16)} 上传文件<input id="upload-input" type="file" multiple hidden></label>` : `<span class="permission-pill">${state.activeRoot.canDelete ? '读取 / 删除' : '只读访问'}</span>`}</div></div><div class="file-toolbar"><div class="root-select-wrap">${icon('folder', 16)}<select id="root-select">${state.roots.map(root => `<option value="${root.id}" ${root.id === state.activeRoot.id ? 'selected' : ''}>${esc(root.name)}</option>`).join('')}</select>${icon('down', 15)}</div><div class="breadcrumbs"><button class="crumb-home" data-index="-1">${esc(state.activeRoot.name)}</button>${crumbs.map((crumb, index) => `${icon('chevron', 13)}<button class="crumb" data-index="${index}">${esc(crumb)}</button>`).join('')}</div><div class="toolbar-spacer"></div><label class="table-search">${icon('search', 16)}<input id="file-filter" placeholder="筛选当前文件夹"></label>${state.activeRoot.canDelete ? '<button class="button button-secondary" id="bulk-delete" hidden>移入回收站（<span id="selected-count">0</span>）</button>' : ''}<button class="button button-secondary" id="bulk-download" hidden>打包下载（<span id="download-count">0</span>）</button></div><div class="file-table-wrap"><table class="file-table"><thead><tr><th class="select-column"><input id="select-all" type="checkbox" aria-label="全选当前页"></th><th class="name-column"><button class="sort-button" data-sort="name">名称 ${sort === 'name' ? (direction === 1 ? '↑' : '↓') : ''}</button></th><th><button class="sort-button" data-sort="size">大小 ${sort === 'size' ? (direction === 1 ? '↑' : '↓') : ''}</button></th><th><button class="sort-button" data-sort="date">修改时间 ${sort === 'date' ? (direction === 1 ? '↑' : '↓') : ''}</button></th><th></th></tr></thead><tbody id="file-rows">${fileRows(ordered, state.activeRoot.canWrite, state.activeRoot.canDelete)}</tbody></table>${state.files.length ? '' : empty('folder', '这里还没有文件', '上传文件，或选择另一个共享文件夹。')}</div><div class="file-footer"><span>${result.total} 个项目</span><div class="file-pagination"><button class="text-button" id="files-prev" ${result.page ? '' : 'disabled'}>上一页</button><span>${result.page + 1} / ${Math.max(1, Math.ceil(result.total / 200))}</span><button class="text-button" id="files-next" ${(result.page + 1) * 200 < result.total ? '' : 'disabled'}>下一页</button></div><span class="secure-note">${icon('shield', 14)} 仅限授权访问</span></div>`;
+  container.innerHTML = `<div class="page-heading compact"><div><div class="eyebrow">我的存储</div><h1>文件</h1><p class="muted">浏览、筛选和批量管理共享文件。</p></div><div class="heading-actions"><button class="button button-secondary" id="manage-shares">分享管理</button><button class="button button-secondary" id="open-recycle">回收站</button>${state.activeRoot.canWrite ? `<button class="button button-secondary" id="new-folder">${icon('plus', 16)} 新建文件夹</button><button type="button" class="button button-secondary upload-button" id="choose-directory">上传文件夹</button><button type="button" class="button button-primary upload-button" id="choose-files">${icon('upload', 16)} 上传文件</button><input id="upload-directory" type="file" webkitdirectory multiple hidden><input id="upload-input" type="file" multiple hidden>` : `<span class="permission-pill">${state.activeRoot.canDelete ? '读取 / 删除' : '只读访问'}</span>`}</div></div><div class="file-toolbar"><div class="root-select-wrap">${icon('folder', 16)}<select id="root-select">${state.roots.map(root => `<option value="${root.id}" ${root.id === state.activeRoot.id ? 'selected' : ''}>${esc(root.name)}</option>`).join('')}</select>${icon('down', 15)}</div><div class="breadcrumbs"><button class="crumb-home" data-index="-1">${esc(state.activeRoot.name)}</button>${crumbs.map((crumb, index) => `${icon('chevron', 13)}<button class="crumb" data-index="${index}">${esc(crumb)}</button>`).join('')}</div><div class="toolbar-spacer"></div><label class="table-search">${icon('search', 16)}<input id="file-filter" placeholder="筛选当前文件夹"></label>${state.activeRoot.canDelete ? '<button class="button button-secondary" id="bulk-delete" hidden>移入回收站（<span id="selected-count">0</span>）</button>' : ''}<button class="button button-secondary" id="bulk-download" hidden>打包下载（<span id="download-count">0</span>）</button></div><div class="file-table-wrap"><table class="file-table"><thead><tr><th class="select-column"><input id="select-all" type="checkbox" aria-label="全选当前页"></th><th class="name-column"><button class="sort-button" data-sort="name">名称 ${sort === 'name' ? (direction === 1 ? '↑' : '↓') : ''}</button></th><th><button class="sort-button" data-sort="size">大小 ${sort === 'size' ? (direction === 1 ? '↑' : '↓') : ''}</button></th><th><button class="sort-button" data-sort="date">修改时间 ${sort === 'date' ? (direction === 1 ? '↑' : '↓') : ''}</button></th><th></th></tr></thead><tbody id="file-rows">${fileRows(ordered, state.activeRoot.canWrite, state.activeRoot.canDelete)}</tbody></table>${state.files.length ? '' : empty('folder', '这里还没有文件', '上传文件，或选择另一个共享文件夹。')}</div><div class="file-footer"><span>${result.total} 个项目${result.indexing ? ' · 正在同步文件夹大小' : ''}</span><div class="file-pagination"><button class="text-button" id="files-prev" ${result.page ? '' : 'disabled'}>上一页</button><span>${result.page + 1} / ${Math.max(1, Math.ceil(result.total / 200))}</span><button class="text-button" id="files-next" ${(result.page + 1) * 200 < result.total ? '' : 'disabled'}>下一页</button></div><span class="secure-note">${icon('shield', 14)} 仅限授权访问</span></div>${state.activeRoot.canWrite ? '<div class="drop-upload-overlay" aria-hidden="true"><div><strong>拖放文件或文件夹以上传</strong><span>文件夹层级会保留</span></div></div>' : ''}`;
   container.querySelector('#root-select').addEventListener('change', event => { state.activeRoot = state.roots.find(root => root.id === Number(event.target.value)); state.filePage = 0; state.folder = ''; state.fileFilter = ''; loadView(); });
   container.querySelectorAll('[data-index]').forEach(button => button.addEventListener('click', () => { const index = Number(button.dataset.index); state.filePage = 0; state.folder = index < 0 ? '' : crumbs.slice(0, index + 1).join('/'); state.fileFilter = ''; loadView(); }));
   container.querySelector('#files-prev').addEventListener('click', () => { state.filePage = Math.max(0, (state.filePage || 0) - 1); loadView(); });
@@ -16,8 +20,12 @@ async function renderFiles(container) {
   let debounce;
   scope.onDispose(() => clearTimeout(debounce));
   filter.addEventListener('input', event => { clearTimeout(debounce); state.fileFilter = event.target.value; debounce = setTimeout(() => { state.filePage = 0; loadView(); }, 250); });
-  container.querySelector('#upload-input')?.addEventListener('change', uploadFiles);
-  container.querySelector('#upload-directory')?.addEventListener('change', uploadFiles);
+  const fileInput = container.querySelector('#upload-input'), directoryInput = container.querySelector('#upload-directory');
+  container.querySelector('#choose-files')?.addEventListener('click', () => fileInput?.click());
+  container.querySelector('#choose-directory')?.addEventListener('click', () => directoryInput?.click());
+  fileInput?.addEventListener('change', uploadFiles);
+  directoryInput?.addEventListener('change', uploadFiles);
+  if (state.activeRoot.canWrite) bindFileDrop(container, scope);
   container.querySelectorAll('[data-sort]').forEach(button => button.addEventListener('click', () => { const key = button.dataset.sort; state.fileSortDirection = state.fileSort === key ? -(state.fileSortDirection || 1) : 1; state.fileSort = key; state.filePage = 0; loadView(); }));
   const bulkDelete = container.querySelector('#bulk-delete'), bulkDownload = container.querySelector('#bulk-download');
   const updateSelection = () => { const all = [...container.querySelectorAll('.file-select')]; const checked = [...container.querySelectorAll('.file-select:checked')], count = checked.length, downloadable = checked.length; if (bulkDelete) { bulkDelete.hidden = !count; container.querySelector('#selected-count').textContent = count; } container.querySelector('#select-all').checked = !!all.length && count === all.length; container.querySelector('#select-all').indeterminate = count > 0 && count < all.length; bulkDownload.hidden = !downloadable; container.querySelector('#download-count').textContent = downloadable; };
@@ -54,11 +62,68 @@ function bindFileRows(container) {
 }
 
 async function uploadFiles(event) {
-  const files = [...event.target.files]; if (!files.length) return;
+  const files = [...(event.currentTarget.files || [])];
+  event.currentTarget.value = '';
+  enqueueFiles(files.map(file => ({ file, relativePath: file.webkitRelativePath || file.name })));
+}
+
+function enqueueFiles(entries) {
+  if (!entries.length) return;
   const rootId = state.activeRoot.id, folder = state.folder;
-  for (const file of files) uploadFile({ file, rootId, folder });
-  event.target.value = '';
-  toast(`已加入 ${files.length} 个上传任务，可在首页查看进度`);
+  for (const { file, relativePath } of entries) uploadFile({ file, rootId, folder, relativePath });
+  toast(`已加入 ${entries.length} 个上传任务，可在首页查看进度`);
+}
+
+function bindFileDrop(container, pageScope) {
+  const overlay = container.querySelector('.drop-upload-overlay');
+  let depth = 0;
+  const hasFiles = event => [...(event.dataTransfer?.types || [])].includes('Files');
+  const onEnter = event => { if (!hasFiles(event)) return; event.preventDefault(); depth++; overlay?.classList.add('visible'); };
+  const onOver = event => { if (!hasFiles(event)) return; event.preventDefault(); if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'; };
+  const onLeave = event => { if (!hasFiles(event)) return; event.preventDefault(); depth = Math.max(0, depth - 1); if (!depth) overlay?.classList.remove('visible'); };
+  const onDrop = async event => {
+    if (!hasFiles(event)) return;
+    event.preventDefault(); event.stopPropagation(); depth = 0; overlay?.classList.remove('visible');
+    try {
+      const items = [...(event.dataTransfer.items || [])];
+      let entries = [];
+      if (items.some(item => typeof item.webkitGetAsEntry === 'function')) {
+        for (const item of items) {
+          const entry = item.webkitGetAsEntry?.();
+          if (entry) entries.push(...await readDroppedEntry(entry));
+        }
+      }
+      if (!entries.length) entries = [...(event.dataTransfer.files || [])].map(file => ({ file, relativePath: file.name }));
+      if (!entries.length) toast('没有读取到可上传的文件', 'error');
+      else enqueueFiles(entries);
+    } catch (error) { toast(`读取拖入内容失败：${error.message}`, 'error'); }
+  };
+  container.addEventListener('dragenter', onEnter);
+  container.addEventListener('dragover', onOver);
+  container.addEventListener('dragleave', onLeave);
+  container.addEventListener('drop', onDrop);
+  pageScope.onDispose(() => {
+    container.removeEventListener('dragenter', onEnter);
+    container.removeEventListener('dragover', onOver);
+    container.removeEventListener('dragleave', onLeave);
+    container.removeEventListener('drop', onDrop);
+  });
+}
+
+async function readDroppedEntry(entry) {
+  if (entry.isFile) {
+    const file = await new Promise((resolve, reject) => entry.file(resolve, reject));
+    return [{ file, relativePath: entry.fullPath.replace(/^\/+/, '') || file.name }];
+  }
+  if (!entry.isDirectory) return [];
+  const reader = entry.createReader(), children = [];
+  while (true) {
+    const batch = await new Promise((resolve, reject) => reader.readEntries(resolve, reject));
+    if (!batch.length) break;
+    children.push(...batch);
+  }
+  const nested = await Promise.all(children.map(readDroppedEntry));
+  return nested.flat();
 }
 
 async function createFolder() {

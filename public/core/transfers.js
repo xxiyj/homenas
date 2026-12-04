@@ -25,7 +25,8 @@ export async function restoreTransfers() {
 }
 export function uploadFile({file,rootId,folder,relativePath}) {
   const path = [folder,relativePath || file.webkitRelativePath || file.name].filter(Boolean).join('/');
-  const item={id:crypto.randomUUID(),name:file.name,path,size:file.size,modified:file.lastModified,loaded:0,speed:0,status:'queued',error:'',file,rootId,folder};
+  const id=globalThis.crypto?.randomUUID?.() || `upload-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const item={id,name:file.name,path,size:file.size,modified:file.lastModified,loaded:0,speed:0,status:'queued',error:'',file,rootId,folder};
   transfers.unshift(item); publish(); pump(); return item.id;
 }
 function pump() {
